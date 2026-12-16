@@ -12,7 +12,7 @@
 
 エンドポイント: `https://saitaku.datakoubou.dev/mcp`（認証なし）
 
-**Claude.ai**: 設定 → コネクタ → カスタムコネクタを追加 で、上の URL を登録する。
+**Claude.ai・デスクトップ版**: [Claude のコネクタディレクトリ](https://claude.ai/directory/japan-subsidy-awards)から追加する。
 
 **Claude Code**:
 ```bash
