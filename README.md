@@ -10,13 +10,13 @@
 
 ## 使い方
 
-エンドポイント: `https://saitaku-db.jpdata-mcp.workers.dev/mcp`（認証なし）
+エンドポイント: `https://saitaku.datakoubou.dev/mcp`（認証なし）
 
 **Claude.ai**: 設定 → コネクタ → カスタムコネクタを追加 で、上の URL を登録する。
 
 **Claude Code**:
 ```bash
-claude mcp add --transport http --scope user saitaku https://saitaku-db.jpdata-mcp.workers.dev/mcp
+claude mcp add --transport http --scope user saitaku https://saitaku.datakoubou.dev/mcp
 ```
 
 ほかの MCP クライアント（Cursor など）でも、Streamable HTTP の MCP サーバーとして同じ URL を登録すれば使えます。
@@ -97,6 +97,7 @@ npx wrangler dev --port 8787 --ip 127.0.0.1        # http://127.0.0.1:8787/mcp
 ### 公開（Cloudflare Workers + D1）
 - データを入れ替える: `npx wrangler d1 execute saitaku --remote --file=../data/d1.sql --yes`（30秒ほど。usage 表は残る）
 - コードを出す: `npx wrangler deploy`
+- 公開URLは `saitaku.datakoubou.dev`（`wrangler.jsonc` の routes）。最初に公開した `saitaku-db.jpdata-mcp.workers.dev` も動かし続けている。
 - 受け付ける Host は `wrangler.jsonc` の `vars.ALLOWED_HOSTS`。
 - 利用状況を見る: `npx wrangler d1 execute saitaku --remote --command "SELECT * FROM usage ORDER BY day DESC, calls DESC"`
 

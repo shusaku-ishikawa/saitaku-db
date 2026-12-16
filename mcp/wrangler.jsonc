@@ -9,7 +9,11 @@
   // 同じIPからのリクエストを1分あたり120回までにする。
   // Claude.ai などのコネクタは事業者側のサーバーから呼ぶので、多くの利用者が同じIPを共有しうる。厳しくしすぎない
   // 受け付ける Host ヘッダー。手元（wrangler dev）では .dev.vars の値で上書きする
-  "vars": { "ALLOWED_HOSTS": "saitaku-db.jpdata-mcp.workers.dev" },
+  "vars": { "ALLOWED_HOSTS": "saitaku.datakoubou.dev,saitaku-db.jpdata-mcp.workers.dev" },
+  // 公開URL。workers.dev は最初に登録した人のために残す
+  "routes": [{ "pattern": "saitaku.datakoubou.dev", "custom_domain": true }],
+  "workers_dev": true,
+  "preview_urls": false,
   "ratelimits": [
     { "name": "RATE_LIMITER", "namespace_id": "1001", "simple": { "limit": 120, "period": 60 } }
   ]
