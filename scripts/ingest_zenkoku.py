@@ -91,7 +91,8 @@ def main():
                     "prefecture": r.get("prefecture") or None, "city": r.get("city") or None,
                     "name": r.get("name"), "corporate_number": cn,
                     "is_corporation": int(is_corporation(r.get("name"), cn)),
-                    "industry": r.get("industry") or None, "plan_title": r.get("plan_title") or None,
+                    # 回によって「卸売業、小売業」と「卸売業,小売業」が混ざるので、読点にそろえる
+                    "industry": (r.get("industry") or "").replace(",", "、") or None, "plan_title": r.get("plan_title") or None,
                     "support_org": r.get("support_org") or None,
                     "source_url": src["url"].format(n=n), "source_page": page_no,
                 })
