@@ -90,7 +90,7 @@ function buildServer(env: Env): McpServer {
         corporate_number: z.string().regex(/^\d{13}$/).optional().describe("法人番号（13桁）"),
         name: z.string().min(2).max(100).optional().describe("会社名の一部（例: 昭和被服総業）。法人番号が分かるならそちらを使う"),
       }),
-      annotations: READ_ONLY,
+      annotations: { ...READ_ONLY, title: "会社の補助金採択歴" },
     },
     async ({ corporate_number, name }) => {
       if (!corporate_number && !name) throw new Error("corporate_number か name のどちらかを指定してください");
@@ -137,7 +137,7 @@ function buildServer(env: Env): McpServer {
         limit: z.number().int().min(1).max(100).default(30),
         offset: z.number().int().min(0).default(0),
       }),
-      annotations: READ_ONLY,
+      annotations: { ...READ_ONLY, title: "採択案件の検索" },
     },
     async (a) => {
       const cond = ["is_corporation = 1"];
@@ -176,7 +176,7 @@ function buildServer(env: Env): McpServer {
         "事業計画名に特定の語（AI、DX、脱炭素、省人化など）を含む採択が、回ごとに何件・何%あったかを返す。" +
         "補助金で通りやすいテーマの変化や、地域ごとの傾向を調べるのに使う。個人事業主の採択も件数には含む。",
       inputSchema: z.object({ keywords, prefecture, subsidy }),
-      annotations: READ_ONLY,
+      annotations: { ...READ_ONLY, title: "採択テーマの推移" },
     },
     async (a) => {
       const cond = ["track = 'ippan'"];
@@ -218,7 +218,7 @@ function buildServer(env: Env): McpServer {
         keywords: keywords.optional(),
         limit: z.number().int().min(1).max(50).default(15),
       }),
-      annotations: READ_ONLY,
+      annotations: { ...READ_ONLY, title: "支援機関ごとの採択支援件数" },
     },
     async (a) => {
       const cond = ["support_org IS NOT NULL"];
@@ -251,7 +251,7 @@ function buildServer(env: Env): McpServer {
       description: "このデータベースに収録している補助金と、回ごとの採択発表日・件数を返す。データの範囲や鮮度を確かめるのに使う。" +
         "元の採択者一覧のURLが要るときは subsidy を指定する。",
       inputSchema: z.object({ subsidy }),
-      annotations: READ_ONLY,
+      annotations: { ...READ_ONLY, title: "収録データの範囲" },
     },
     async (a) => {
       const { results } = await env.DB.prepare(
