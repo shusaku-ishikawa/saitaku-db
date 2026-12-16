@@ -16,6 +16,8 @@ const ATTRIBUTION =
   "出典: 次の事業者が公表する採択者一覧（各行の source_url）を加工して作成。" +
   "ものづくり補助金 = 全国中小企業団体中央会（ものづくり補助金事務局）。" +
   "小規模事業者持続化補助金 = 商工会議所地区 小規模事業者持続化補助金＜一般型 通常枠＞事務局、商工会地区 小規模事業者持続化補助金事務局。" +
+  "事業再構築補助金 = 事業再構築補助金事務局（株式会社パソナ）。" +
+  "中小企業新事業進出補助金 = 新事業進出補助金事務局（独立行政法人中小企業基盤整備機構）。" +
   "元の一覧には載っているが、このデータベースでは個人情報への配慮から、法人番号がない採択者（個人事業主など）の名前と、" +
   "個人で登録している認定支援機関の氏名を伏せている（件数の集計には含む）。";
 
@@ -31,9 +33,11 @@ const PREFECTURES = [
   "佐賀県", "長崎県", "熊本県", "大分県", "宮崎県", "鹿児島県", "沖縄県",
 ] as const;
 
-const subsidy = z.enum(["monodukuri", "jizokuka"]).optional().describe(
+const subsidy = z.enum(["monodukuri", "jizokuka", "saikouchiku", "shinshutsu"]).optional().describe(
   "補助金の種類。monodukuri = ものづくり・商業・サービス生産性向上促進補助金（ものづくり補助金。設備投資が中心）、" +
-    "jizokuka = 小規模事業者持続化補助金＜一般型・通常枠＞（小規模事業者の販路開拓。件数が最も多い）。省略するとすべて",
+    "jizokuka = 小規模事業者持続化補助金＜一般型・通常枠＞（小規模事業者の販路開拓。件数が最も多い）、" +
+    "saikouchiku = 事業再構築補助金（新分野展開・業態転換。金額が大きい。2025年に公募終了）、" +
+    "shinshutsu = 中小企業新事業進出補助金（新市場への進出。事業再構築補助金の後継）。省略するとすべて",
 );
 /** 「東京」「大阪」のように、都・道・府・県を省いた書き方も受け付ける */
 const toPrefecture = (v: unknown) =>
@@ -79,14 +83,14 @@ const json = (data: unknown) => ({
 });
 
 function buildServer(env: Env): McpServer {
-  const server = new McpServer({ name: "saitaku-db", version: "0.1.0" });
+  const server = new McpServer({ name: "saitaku-db", version: "0.2.0" });
 
   server.registerTool(
     "lookup_company",
     {
       title: "会社の補助金採択歴",
       description:
-        "日本の法人が、中小企業庁の補助金（ものづくり補助金・小規模事業者持続化補助金）にいつ・どんな事業計画で・どの支援機関の支援で採択されたかを返す。" +
+        "日本の法人が、中小企業庁の補助金（ものづくり補助金・小規模事業者持続化補助金・事業再構築補助金・新事業進出補助金）にいつ・どんな事業計画で・どの支援機関の支援で採択されたかを返す。" +
         "取引先や営業先の下調べ、申請前の過去の受給歴の確認に使う。法人番号（13桁）か会社名で調べる。",
       inputSchema: z.object({
         corporate_number: z.string().regex(/^\d{13}$/).optional().describe("法人番号（13桁）"),
@@ -99,18 +103,19 @@ function buildServer(env: Env): McpServer {
       const where = corporate_number ? "corporate_number = ?1" : "name LIKE ?1";
       const arg = corporate_number ?? `%${norm(name!)}%`;
       const { results } = await env.DB.prepare(
-        `SELECT corporate_number, name, prefecture, subsidy, track, round, announced_on, district, plan_title, support_org, source_url
+        `SELECT corporate_number, name, prefecture, city, subsidy, track, round, announced_on, district, industry, plan_title, support_org, source_url
          FROM adoptions WHERE is_corporation = 1 AND ${where} ORDER BY corporate_number, name, announced_on LIMIT 50`,
       ).bind(arg).all();
-      const companies = new Map<string, { corporate_number: string; name: string; prefecture: string; adoptions: unknown[] }>();
+      const companies = new Map<string, { corporate_number: string; name: string; prefecture: string; city?: string; adoptions: unknown[] }>();
       for (const r of results as Record<string, string>[]) {
         // 元の一覧で法人番号が空・誤記の法人は、名前で1社とみなす
         const key = r.corporate_number ?? `name:${r.name}`;
         const c = companies.get(key) ??
           { corporate_number: r.corporate_number, name: r.name, prefecture: r.prefecture, adoptions: [] };
+        if (r.city && !c.city) c.city = r.city;
         c.adoptions.push({
           subsidy: r.subsidy, track: r.track, round: r.round, announced_on: r.announced_on, district: r.district,
-          plan_title: r.plan_title, support_org: r.support_org, source_url: r.source_url,
+          industry: r.industry, plan_title: r.plan_title, support_org: r.support_org, source_url: r.source_url,
         });
         companies.set(key, c);
       }
@@ -128,12 +133,16 @@ function buildServer(env: Env): McpServer {
     {
       title: "採択案件の検索",
       description:
-        "中小企業庁の補助金の採択案件を、都道府県・事業計画名の語・時期で絞り込んで、採択された法人の一覧を新しい順に返す。" +
+        "中小企業庁の補助金の採択案件を、都道府県・事業計画名の語・業種・時期で絞り込んで、採択された法人の一覧を新しい順に返す。" +
         "「愛知県で最近ロボット導入の計画で採択された会社」のような質問に使う。法人だけを返す。",
       inputSchema: z.object({
         keywords: keywords.optional(),
         prefecture,
         subsidy,
+        industry: z.string().min(1).max(30).optional().describe(
+          "主たる業種（日本標準産業分類の大分類）の一部（例: 製造業、建設業、宿泊業、医療）。" +
+            "業種が載っているのは事業再構築補助金の第11回以降と新事業進出補助金だけなので、指定するとそれ以外は返らない",
+        ),
         announced_from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe("採択発表日の下限（YYYY-MM-DD）"),
         announced_to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe("採択発表日の上限（YYYY-MM-DD）"),
         limit: z.number().int().min(1).max(100).default(30),
@@ -147,9 +156,10 @@ function buildServer(env: Env): McpServer {
       const add = (sql: string, v: unknown) => { args.push(v); cond.push(sql.replace("?", `?${args.length}`)); };
       if (a.prefecture) add("prefecture = ?", a.prefecture);
       if (a.subsidy) add("subsidy = ?", a.subsidy);
+      if (a.industry) add("industry LIKE ?", `%${norm(a.industry)}%`);
       if (a.announced_from) add("announced_on >= ?", a.announced_from);
       if (a.announced_to) add("announced_on <= ?", a.announced_to);
-      const cols = "corporate_number, name, prefecture, subsidy, track, round, announced_on, district, plan_title, support_org, source_url";
+      const cols = "corporate_number, name, prefecture, city, subsidy, track, round, announced_on, district, industry, plan_title, support_org, source_url";
       if (!a.keywords) {
         const where = cond.join(" AND ");
         const total = await env.DB.prepare(`SELECT COUNT(*) AS n FROM adoptions WHERE ${where}`).bind(...args).first<number>("n");
@@ -213,7 +223,7 @@ function buildServer(env: Env): McpServer {
       description:
         "補助金の採択を支援した認定支援機関（銀行・信用金庫・商工会・税理士法人など）を、支援件数の多い順に返す。" +
         "申請の相談先を選ぶときや、地域の支援機関の実績を比べるときに使う。個人で登録している支援機関の氏名はまとめて表示する。" +
-        "支援機関が採択者一覧に載っているのはものづくり補助金だけ（持続化補助金の一覧には支援機関の欄がない）。",
+        "支援機関が採択者一覧に載っているのは、ものづくり補助金・事業再構築補助金・新事業進出補助金（持続化補助金の一覧には支援機関の欄がない）。",
       inputSchema: z.object({
         prefecture,
         subsidy,
@@ -273,7 +283,9 @@ function buildServer(env: Env): McpServer {
       }
       return json({
         note: "持続化補助金の採択発表日は、第8・17・18・19回が中小企業庁の発表日。それ以外の回は採択者一覧PDFの作成日から推定した日付で、実際の発表日より1〜2日早いことがある。" +
-          "持続化補助金の件数は、第2回が公表値より8件、第17回が1件少ない（公開中の一覧PDFに載っている件数）。",
+          "持続化補助金の件数は、第2回が公表値より8件、第17回が1件少ない（公開中の一覧PDFに載っている件数）。" +
+          "事業再構築補助金は、公式サイトに残っている第8〜13回だけを収録。一覧は2026年11月13日時点で作り直されたもので、発表時の採択者数より2割ほど少ない（辞退などで外れたとみられる）。" +
+          "新事業進出補助金の採択発表日は、採択者一覧PDFに書かれた時点の日付。",
         subsidies: [...subsidies.values()],
       });
     },

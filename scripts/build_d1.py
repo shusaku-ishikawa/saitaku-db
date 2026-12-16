@@ -27,10 +27,13 @@ ORG_WORDS = re.compile(
 SUBSIDIES = {
     "monodukuri": "ものづくり・商業・サービス生産性向上促進補助金",
     "jizokuka": "小規模事業者持続化補助金＜一般型・通常枠＞",
+    "saikouchiku": "事業再構築補助金",
+    "shinshutsu": "中小企業新事業進出補助金",
 }
 TRACKS = {
     ("monodukuri", "ippan"): "一般型", ("monodukuri", "global"): "グローバル展開型",
     ("monodukuri", "biz"): "ビジネスモデル構築型", ("jizokuka", "ippan"): "一般型・通常枠",
+    ("saikouchiku", "ippan"): "全枠", ("shinshutsu", "ippan"): "全枠",
 }
 
 SCHEMA = """
@@ -43,9 +46,11 @@ CREATE TABLE adoptions (
   announced_on TEXT,
   district TEXT,             -- 持続化補助金の地区（商工会議所地区 / 商工会地区）
   prefecture TEXT,
+  city TEXT,                 -- 市区町村（事業再構築・新事業進出だけ）
   name TEXT,                 -- 法人だけ。個人事業主などは NULL
   corporate_number TEXT,
   is_corporation INTEGER NOT NULL,
+  industry TEXT,             -- 主たる業種（大分類。事業再構築の第11回以降・新事業進出だけ）
   plan_title TEXT,
   support_org TEXT,          -- 組織名、または「個人の認定支援機関」
   source_url TEXT NOT NULL
@@ -80,15 +85,15 @@ def support_label(s):
 def main():
     src = sqlite3.connect(SRC)
     rows = src.execute(
-        "SELECT id, subsidy, track, round, announced_on, district, prefecture, name, corporate_number, is_corporation,"
-        " plan_title, support_org, source_url FROM adoptions ORDER BY id"
+        "SELECT id, subsidy, track, round, announced_on, district, prefecture, city, name, corporate_number, is_corporation,"
+        " industry, plan_title, support_org, source_url FROM adoptions ORDER BY id"
     ).fetchall()
     lines = [SCHEMA]
     n_ind_support = 0
-    for (i, sub, tr, rnd, ann, dist, pref, name, cn, is_corp, plan, sup, url) in rows:
+    for (i, sub, tr, rnd, ann, dist, pref, city, name, cn, is_corp, ind, plan, sup, url) in rows:
         label = support_label(sup)
         n_ind_support += label == INDIVIDUAL_SUPPORT
-        vals = [i, sub, tr, rnd, ann, dist, pref, name if is_corp else None, cn, is_corp, plan or None, label, url]
+        vals = [i, sub, tr, rnd, ann, dist, pref, city, name if is_corp else None, cn, is_corp, ind, plan or None, label, url]
         lines.append(f"INSERT INTO adoptions VALUES ({','.join(q(v) for v in vals)});")
     today = date.today().isoformat()
     for sub, tr, rnd, ann, n, urls in src.execute(

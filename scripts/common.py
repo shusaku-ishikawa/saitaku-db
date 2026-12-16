@@ -10,16 +10,18 @@ DB = ROOT / "data" / "saitaku.db"
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS adoptions (
   id INTEGER PRIMARY KEY,
-  subsidy TEXT NOT NULL,            -- 補助金のID（monodukuri / jizokuka）
+  subsidy TEXT NOT NULL,            -- 補助金のID（monodukuri / jizokuka / saikouchiku / shinshutsu）
   track TEXT NOT NULL,              -- 枠・型（ippan / global / biz）
   round INTEGER NOT NULL,           -- 締切回
   announced_on TEXT,                -- 採択発表日（ISO）
   district TEXT,                    -- 持続化補助金の地区（商工会議所地区 / 商工会地区）
   receipt_no TEXT,
   prefecture TEXT,
+  city TEXT,                        -- 市区町村（載っている補助金だけ）
   name TEXT,
   corporate_number TEXT,            -- 空なら個人事業主などの法人番号なし
   is_corporation INTEGER NOT NULL,
+  industry TEXT,                    -- 主たる業種（日本標準産業分類の大分類。載っている補助金だけ）
   plan_title TEXT,
   support_org TEXT,
   adoption_type TEXT,
@@ -28,8 +30,8 @@ CREATE TABLE IF NOT EXISTS adoptions (
 );
 """
 
-COLUMNS = ["subsidy", "track", "round", "announced_on", "district", "receipt_no", "prefecture", "name",
-           "corporate_number", "is_corporation", "plan_title", "support_org", "adoption_type",
+COLUMNS = ["subsidy", "track", "round", "announced_on", "district", "receipt_no", "prefecture", "city", "name",
+           "corporate_number", "is_corporation", "industry", "plan_title", "support_org", "adoption_type",
            "source_url", "source_page"]
 
 PREFECTURES = [
@@ -75,6 +77,11 @@ def connect():
     DB.parent.mkdir(exist_ok=True)
     con = sqlite3.connect(DB)
     con.executescript(SCHEMA)
+    # 列を足す前に作ったDBにも、足した列を加える
+    have = {r[1] for r in con.execute("PRAGMA table_info(adoptions)")}
+    for col in ("city", "industry"):
+        if col not in have:
+            con.execute(f"ALTER TABLE adoptions ADD COLUMN {col} TEXT")
     return con
 
 
