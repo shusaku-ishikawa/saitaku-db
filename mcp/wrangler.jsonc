@@ -1,0 +1,16 @@
+{
+  "name": "saitaku-db",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "d1_databases": [
+    { "binding": "DB", "database_name": "saitaku", "database_id": "671f4fdd-1f79-4b5d-8c9f-fb9c2fa8e57b" }
+  ],
+  // 同じIPからのリクエストを1分あたり120回までにする。
+  // Claude.ai などのコネクタは事業者側のサーバーから呼ぶので、多くの利用者が同じIPを共有しうる。厳しくしすぎない
+  // 受け付ける Host ヘッダー。手元（wrangler dev）では .dev.vars の値で上書きする
+  "vars": { "ALLOWED_HOSTS": "saitaku-db.jpdata-mcp.workers.dev" },
+  "ratelimits": [
+    { "name": "RATE_LIMITER", "namespace_id": "1001", "simple": { "limit": 120, "period": 60 } }
+  ]
+}

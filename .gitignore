@@ -1,0 +1,10 @@
+# 元のPDF・HTMLは各事務局のサイトから取得する（再配布しない）
+raw/**/*.pdf
+raw/**/*.html
+# 取り込み結果（scripts/ で作り直せる）
+data/
+__pycache__/
+# mcp
+mcp/node_modules/
+mcp/.wrangler/
+mcp/.dev.vars
