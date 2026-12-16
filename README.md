@@ -6,7 +6,7 @@
 - 補助金と回をまたいで、法人番号で1社の採択歴をまとめて引ける
 - 「愛知県でAI関連の計画で採択された会社」「生成AIを使った計画は増えているか」のような質問に答えられる
 
-運営: データ工房
+運営: [データ工房](https://datakoubou.dev/)
 
 ## 使い方
 
@@ -59,7 +59,7 @@ claude mcp add --transport http --scope user saitaku https://saitaku.datakoubou.
 - 日ごとの、ツールの呼び出し回数と、接続してきたクライアントの名前だけを数えています。検索した語や会社名、IP アドレスは記録しません。
 - 同じ IP からのリクエストは1分あたり120回までです。
 
-掲載内容の誤りや削除の依頼は、GitHub の Issue でお知らせください。
+掲載内容の誤りや削除の依頼は、contact@datakoubou.dev か GitHub の Issue でお知らせください。プライバシーポリシー: https://datakoubou.dev/privacy
 
 ---
 
