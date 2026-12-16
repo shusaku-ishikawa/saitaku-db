@@ -1,1 +1,2 @@
-ALLOWED_HOSTS=localhost,127.0.0.1,[::1]
+# wrangler dev は routes のドメインを Host に入れてくるので、それも受け付ける
+ALLOWED_HOSTS=localhost,127.0.0.1,[::1],saitaku.datakoubou.dev

@@ -33,7 +33,10 @@ const subsidy = z.enum(["monodukuri", "jizokuka"]).optional().describe(
   "補助金の種類。monodukuri = ものづくり・商業・サービス生産性向上促進補助金（ものづくり補助金。設備投資が中心）、" +
     "jizokuka = 小規模事業者持続化補助金＜一般型・通常枠＞（小規模事業者の販路開拓。件数が最も多い）。省略するとすべて",
 );
-const prefecture = z.enum(PREFECTURES).optional().describe("都道府県（例: 愛知県）");
+/** 「東京」「大阪」のように、都・道・府・県を省いた書き方も受け付ける */
+const toPrefecture = (v: unknown) =>
+  typeof v === "string" ? (PREFECTURES.find((p) => p === v.trim() || p.slice(0, -1) === v.trim()) ?? v) : v;
+const prefecture = z.preprocess(toPrefecture, z.enum(PREFECTURES)).optional().describe("都道府県（例: 愛知県）");
 const keywords = z.array(z.string().min(1).max(50)).min(1).max(8).describe(
   "事業計画名に含まれる語。どれか1つを含めば当たる。言い換えも並べると取りこぼしが減る" +
     "（例: [\"AI\",\"人工知能\",\"機械学習\",\"画像認識\"]、[\"ロボット\",\"自動化\"]）。" +
@@ -95,7 +98,7 @@ function buildServer(env: Env): McpServer {
       const arg = corporate_number ?? `%${norm(name!)}%`;
       const { results } = await env.DB.prepare(
         `SELECT corporate_number, name, prefecture, subsidy, track, round, announced_on, district, plan_title, support_org, source_url
-         FROM adoptions WHERE is_corporation = 1 AND ${where} ORDER BY corporate_number, name, announced_on LIMIT 100`,
+         FROM adoptions WHERE is_corporation = 1 AND ${where} ORDER BY corporate_number, name, announced_on LIMIT 50`,
       ).bind(arg).all();
       const companies = new Map<string, { corporate_number: string; name: string; prefecture: string; adoptions: unknown[] }>();
       for (const r of results as Record<string, string>[]) {
@@ -111,6 +114,7 @@ function buildServer(env: Env): McpServer {
       }
       return json({
         matched_companies: companies.size,
+        ...(results.length >= 50 && { truncated: "採択が50件を超えたので、最初の50件だけを返した。会社名をもっと詳しく書くか、法人番号で調べる" }),
         note: "corporate_number が null の会社は、元の一覧で法人番号が空か誤記（検査用数字が合わない）だったもの。同じ会社が別の行に正しい番号で載っていることがある",
         companies: [...companies.values()],
       });
@@ -244,18 +248,31 @@ function buildServer(env: Env): McpServer {
     "list_sources",
     {
       title: "収録データの範囲",
-      description: "このデータベースに収録している補助金・回・採択発表日・件数・元の一覧のURLを返す。データの範囲や鮮度を確かめるのに使う。",
-      inputSchema: z.object({}),
+      description: "このデータベースに収録している補助金と、回ごとの採択発表日・件数を返す。データの範囲や鮮度を確かめるのに使う。" +
+        "元の採択者一覧のURLが要るときは subsidy を指定する。",
+      inputSchema: z.object({ subsidy }),
       annotations: READ_ONLY,
     },
-    async () => {
+    async (a) => {
       const { results } = await env.DB.prepare(
-        "SELECT subsidy, subsidy_name, track_name, round, announced_on, records, source_urls, ingested_on FROM sources ORDER BY subsidy, track, round",
-      ).all<Record<string, string>>();
+        "SELECT subsidy, subsidy_name, track_name, round, announced_on, records, source_urls, ingested_on FROM sources" +
+          (a.subsidy ? " WHERE subsidy = ?1" : "") + " ORDER BY subsidy, track, round",
+      ).bind(...(a.subsidy ? [a.subsidy] : [])).all<Record<string, string | number>>();
+      const subsidies = new Map<string, { subsidy: string; subsidy_name: string; records: number; ingested_on: string; rounds: unknown[] }>();
+      for (const r of results) {
+        const g = subsidies.get(r.subsidy as string) ??
+          { subsidy: r.subsidy as string, subsidy_name: r.subsidy_name as string, records: 0, ingested_on: r.ingested_on as string, rounds: [] };
+        g.records += r.records as number;
+        g.rounds.push({
+          track: r.track_name, round: r.round, announced_on: r.announced_on, records: r.records,
+          ...(a.subsidy && { source_urls: (r.source_urls as string).split(" ") }),
+        });
+        subsidies.set(g.subsidy, g);
+      }
       return json({
         note: "持続化補助金の採択発表日は、第8・17・18・19回が中小企業庁の発表日。それ以外の回は採択者一覧PDFの作成日から推定した日付で、実際の発表日より1〜2日早いことがある。" +
           "持続化補助金の件数は、第2回が公表値より8件、第17回が1件少ない（公開中の一覧PDFに載っている件数）。",
-        sources: results.map((r) => ({ ...r, source_urls: r.source_urls.split(" ") })),
+        subsidies: [...subsidies.values()],
       });
     },
   );
