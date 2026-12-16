@@ -19,6 +19,8 @@ const ATTRIBUTION =
   "元の一覧には載っているが、このデータベースでは個人情報への配慮から、法人番号がない採択者（個人事業主など）の名前と、" +
   "個人で登録している認定支援機関の氏名を伏せている（件数の集計には含む）。";
 
+const ICON_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" rx="96" fill="#1f5f8b"/><rect x="112" y="118" width="288" height="44" rx="10" fill="#fff"/><rect x="226" y="180" width="60" height="44" rx="8" fill="#fff"/><rect x="226" y="234" width="60" height="44" rx="8" fill="#fff" opacity=".75"/><rect x="226" y="288" width="60" height="44" rx="8" fill="#fff" opacity=".5"/><rect x="88" y="350" width="336" height="44" rx="10" fill="#fff"/></svg>';
+
 const READ_ONLY = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
 
 const PREFECTURES = [
@@ -316,9 +318,21 @@ async function recordUsage(db: D1Database, keys: { kind: string; name: string }[
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
-    if (url.pathname !== "/mcp") {
-      return new Response("saitaku-db MCP server. Endpoint: /mcp\n", { status: url.pathname === "/" ? 200 : 404 });
+    // ディレクトリや Claude は、サーバーの URL のファビコンをアイコンとして表示する
+    if (url.pathname === "/favicon.svg") {
+      return new Response(ICON_SVG, { headers: { "Content-Type": "image/svg+xml", "Cache-Control": "public, max-age=86400" } });
     }
+    if (url.pathname === "/favicon.ico") return Response.redirect("https://datakoubou.dev/favicon.ico", 301);
+    if (url.pathname === "/") {
+      return new Response(
+        '<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8"><title>補助金採択実績DB</title>' +
+          '<link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="icon" href="/favicon.ico"></head>' +
+          '<body><p>補助金採択実績DB の MCP サーバーです。エンドポイント: /mcp</p>' +
+          '<p><a href="https://datakoubou.dev/">データ工房</a></p></body></html>',
+        { headers: { "Content-Type": "text/html; charset=utf-8" } },
+      );
+    }
+    if (url.pathname !== "/mcp") return new Response("Not found\n", { status: 404 });
     const allowed = env.ALLOWED_HOSTS ? env.ALLOWED_HOSTS.split(",") : localhostAllowedHostnames();
     const rejected = hostHeaderValidationResponse(request, allowed);
     if (rejected) return rejected;
