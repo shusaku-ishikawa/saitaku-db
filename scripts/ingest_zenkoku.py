@@ -3,12 +3,14 @@
 どちらも同じ形の表（エリア、都道府県、市区町村、事業者名、法人番号、主たる業種、連携体、事業計画名、
 認定支援機関名、リース会社）なので、ひとつのスクリプトで扱う。
 
-使い方: uv run --with pdfplumber python scripts/ingest_zenkoku.py
+使い方: uv run --with pdfplumber python scripts/ingest_zenkoku.py [--download]
+       --download を付けると、先に一覧PDFを公式サイトから取得する
 入力: raw/saikouchiku/tokubetsu_allNN.pdf、raw/shinshutsu/shinjigyou_saitakukekka_NN.pdf
 出力: data/saitaku.db（この2つの補助金の行だけを入れ替える）
 """
 import re
 import sys
+import urllib.request
 
 import pdfplumber
 
@@ -57,7 +59,19 @@ def read(path):
     return rows
 
 
+def download():
+    for src in SOURCES.values():
+        for n in src["rounds"]:
+            path = ROOT / "raw" / src["dir"] / src["file"].format(n=n)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with urllib.request.urlopen(src["url"].format(n=n), timeout=120) as r:
+                path.write_bytes(r.read())
+            print("取得", path.name)
+
+
 def main():
+    if "--download" in sys.argv:
+        download()
     con = connect()
     failed = False
     for subsidy, src in SOURCES.items():
