@@ -78,6 +78,51 @@ function keywordMatcher(words: string[], firstArgIndex: number) {
   };
 }
 
+interface SearchArgs {
+  name?: string;
+  corporate_number?: string;
+  keywords?: string[];
+  prefecture?: string;
+  subsidy?: string;
+  industry?: string;
+  announced_from?: string;
+  announced_to?: string;
+  limit: number;
+  offset: number;
+}
+
+/** 採択案件を絞り込んで新しい順に返す。MCP の search_adoptions とブラウザ版の検索ページで共用する。法人だけを返す。 */
+async function searchAdoptions(db: D1Database, a: SearchArgs) {
+  const cond = ["is_corporation = 1"];
+  const args: unknown[] = [];
+  const add = (sql: string, v: unknown) => { args.push(v); cond.push(sql.replace("?", `?${args.length}`)); };
+  if (a.corporate_number) add("corporate_number = ?", a.corporate_number);
+  if (a.name) add("name LIKE ?", `%${norm(a.name)}%`);
+  if (a.prefecture) add("prefecture = ?", a.prefecture);
+  if (a.subsidy) add("subsidy = ?", a.subsidy);
+  if (a.industry) add("industry LIKE ?", `%${norm(a.industry)}%`);
+  if (a.announced_from) add("announced_on >= ?", a.announced_from);
+  if (a.announced_to) add("announced_on <= ?", a.announced_to);
+  const cols = "corporate_number, name, prefecture, city, subsidy, track, round, announced_on, district, industry, plan_title, support_org, source_url";
+  if (!a.keywords) {
+    const where = cond.join(" AND ");
+    const total = await db.prepare(`SELECT COUNT(*) AS n FROM adoptions WHERE ${where}`).bind(...args).first<number>("n");
+    const { results } = await db.prepare(
+      `SELECT ${cols} FROM adoptions WHERE ${where} ORDER BY announced_on DESC, id LIMIT ${a.limit} OFFSET ${a.offset}`,
+    ).bind(...args).all();
+    return { total, returned: results.length, offset: a.offset, results };
+  }
+  // 語の一致は LIKE で広く取ってから JS で厳密に判定するので、件数とページも JS で数える
+  const m = keywordMatcher(a.keywords, args.length + 1);
+  cond.push(m.sql); args.push(...m.args);
+  const { results } = await db.prepare(
+    `SELECT ${cols} FROM adoptions WHERE ${cond.join(" AND ")} ORDER BY announced_on DESC, id`,
+  ).bind(...args).all<Record<string, string>>();
+  const hits = results.filter((r) => m.test(r.plan_title));
+  const page = hits.slice(a.offset, a.offset + a.limit);
+  return { total: hits.length, returned: page.length, offset: a.offset, results: page };
+}
+
 const json = (data: unknown) => ({
   content: [{ type: "text" as const, text: JSON.stringify({ ...((data as object) ?? {}), attribution: ATTRIBUTION }, null, 2) }],
 });
@@ -150,34 +195,7 @@ function buildServer(env: Env): McpServer {
       }),
       annotations: { ...READ_ONLY, title: "採択案件の検索" },
     },
-    async (a) => {
-      const cond = ["is_corporation = 1"];
-      const args: unknown[] = [];
-      const add = (sql: string, v: unknown) => { args.push(v); cond.push(sql.replace("?", `?${args.length}`)); };
-      if (a.prefecture) add("prefecture = ?", a.prefecture);
-      if (a.subsidy) add("subsidy = ?", a.subsidy);
-      if (a.industry) add("industry LIKE ?", `%${norm(a.industry)}%`);
-      if (a.announced_from) add("announced_on >= ?", a.announced_from);
-      if (a.announced_to) add("announced_on <= ?", a.announced_to);
-      const cols = "corporate_number, name, prefecture, city, subsidy, track, round, announced_on, district, industry, plan_title, support_org, source_url";
-      if (!a.keywords) {
-        const where = cond.join(" AND ");
-        const total = await env.DB.prepare(`SELECT COUNT(*) AS n FROM adoptions WHERE ${where}`).bind(...args).first<number>("n");
-        const { results } = await env.DB.prepare(
-          `SELECT ${cols} FROM adoptions WHERE ${where} ORDER BY announced_on DESC, id LIMIT ${a.limit} OFFSET ${a.offset}`,
-        ).bind(...args).all();
-        return json({ total, returned: results.length, offset: a.offset, results });
-      }
-      // 語の一致は LIKE で広く取ってから JS で厳密に判定するので、件数とページも JS で数える
-      const m = keywordMatcher(a.keywords, args.length + 1);
-      cond.push(m.sql); args.push(...m.args);
-      const { results } = await env.DB.prepare(
-        `SELECT ${cols} FROM adoptions WHERE ${cond.join(" AND ")} ORDER BY announced_on DESC, id`,
-      ).bind(...args).all<Record<string, string>>();
-      const hits = results.filter((r) => m.test(r.plan_title));
-      const page = hits.slice(a.offset, a.offset + a.limit);
-      return json({ total: hits.length, returned: page.length, offset: a.offset, results: page });
-    },
+    async (a) => json(await searchAdoptions(env.DB, a)),
   );
 
   server.registerTool(
@@ -327,6 +345,45 @@ async function recordUsage(db: D1Database, keys: { kind: string; name: string }[
   await db.batch(keys.map((k) => stmt.bind(day, k.kind, k.name)));
 }
 
+/** ブラウザ版の検索ページ（datakoubou.dev/search）から呼ぶ入口の引数 */
+const webSearchParams = z.object({
+  q: z.string().trim().max(100).optional(), // 会社名の一部か、法人番号（13桁）
+  kw: z.string().trim().max(200).optional(), // 事業計画名の語（空白区切りで、どれか1つを含めば当たる）
+  prefecture,
+  subsidy,
+  industry: z.string().trim().max(30).optional(),
+  offset: z.coerce.number().int().min(0).max(10000).default(0),
+});
+
+const WEB_ORIGIN = "https://datakoubou.dev";
+
+async function webSearch(url: URL, db: D1Database): Promise<Response> {
+  const headers = {
+    "Content-Type": "application/json; charset=utf-8",
+    "Access-Control-Allow-Origin": WEB_ORIGIN,
+    "X-Robots-Tag": "noindex",
+    "Cache-Control": "public, max-age=300",
+  };
+  // 空の欄は指定なしとみなす
+  const raw = Object.fromEntries([...url.searchParams].filter(([, v]) => v.trim() !== ""));
+  const p = webSearchParams.safeParse(raw);
+  if (!p.success) return new Response(JSON.stringify({ error: "検索条件が正しくありません" }), { status: 400, headers });
+  const { q, kw, offset, ...filters } = p.data;
+  const keywords = kw?.split(/\s+/).filter((w) => w.length > 0).slice(0, 8);
+  if (!q && !keywords?.length && !filters.industry) {
+    return new Response(JSON.stringify({ error: "会社名・法人番号か、事業計画の語か、業種を入れてください" }), { status: 400, headers });
+  }
+  const isNumber = !!q && /^\d{13}$/.test(q);
+  const body = await searchAdoptions(db, {
+    ...filters,
+    ...(q && (isNumber ? { corporate_number: q } : { name: q })),
+    ...(keywords?.length && { keywords }),
+    limit: 50,
+    offset,
+  });
+  return new Response(JSON.stringify({ ...body, attribution: ATTRIBUTION }), { headers });
+}
+
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
@@ -344,7 +401,7 @@ export default {
         { headers: { "Content-Type": "text/html; charset=utf-8" } },
       );
     }
-    if (url.pathname !== "/mcp") return new Response("Not found\n", { status: 404 });
+    if (url.pathname !== "/mcp" && url.pathname !== "/api/search") return new Response("Not found\n", { status: 404 });
     const allowed = env.ALLOWED_HOSTS ? env.ALLOWED_HOSTS.split(",") : localhostAllowedHostnames();
     const rejected = hostHeaderValidationResponse(request, allowed);
     if (rejected) return rejected;
@@ -352,6 +409,11 @@ export default {
     const { success } = await env.RATE_LIMITER.limit({ key: ip });
     if (!success) {
       return new Response("Too many requests. Please retry in a minute.\n", { status: 429, headers: { "Retry-After": "60" } });
+    }
+    if (url.pathname === "/api/search") {
+      if (request.method !== "GET") return new Response("Method not allowed\n", { status: 405 });
+      ctx.waitUntil(recordUsage(env.DB, [{ kind: "web", name: "search" }]).catch((e) => console.error("usage record failed", e)));
+      return webSearch(url, env.DB);
     }
     const keys = await usageKeys(request);
     // 記録の失敗で応答を止めない
