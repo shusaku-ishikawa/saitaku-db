@@ -1,4 +1,4 @@
-"""取り込み用DB（data/saitaku.db）から、公開用のD1向けSQL（data/d1.sql）を作る。
+"""取り込み用DB（data/saitaku.db）の採択と落札実績から、公開用のD1向けSQL（data/d1.sql）を作る。
 
 公開用では個人情報を落とす:
 - 法人番号がない行（個人事業主など）は名前を消す。件数の集計にだけ使う。
@@ -65,6 +65,16 @@ CREATE TABLE sources (
   source_urls TEXT,          -- 元の一覧のURL。1回分が地域・地区ごとに分かれていれば空白区切りで複数
   ingested_on TEXT
 );
+DROP TABLE IF EXISTS awards;
+CREATE TABLE awards (
+  procurement_no TEXT NOT NULL,
+  title TEXT,
+  awarded_on TEXT,
+  amount INTEGER,
+  name TEXT,
+  corporate_number TEXT NOT NULL
+);
+CREATE INDEX idx_awards_cn ON awards(corporate_number, awarded_on);
 """
 
 
@@ -102,8 +112,14 @@ def main():
     ):
         vals = [sub, SUBSIDIES[sub], tr, TRACKS[(sub, tr)], rnd, ann, n, urls.replace(",", " "), today]
         lines.append(f"INSERT INTO sources VALUES ({','.join(q(v) for v in vals)});")
+    # 落札実績（scripts/ingest_rakusatsu.py で採択DBの法人に絞ったもの。落札者はすべて法人番号のある法人）
+    awards = src.execute(
+        "SELECT procurement_no, title, awarded_on, amount, name, corporate_number FROM awards ORDER BY corporate_number, awarded_on"
+    ).fetchall()
+    for vals in awards:
+        lines.append(f"INSERT INTO awards VALUES ({','.join(q(v) for v in vals)});")
     OUT.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    print(f"{OUT}: {len(rows)} 件, 支援機関を個人として伏せた行 {n_ind_support}")
+    print(f"{OUT}: {len(rows)} 件, 落札 {len(awards)} 件, 支援機関を個人として伏せた行 {n_ind_support}")
 
 
 if __name__ == "__main__":

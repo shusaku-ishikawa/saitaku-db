@@ -21,6 +21,13 @@ const ATTRIBUTION =
   "元の一覧には載っているが、このデータベースでは個人情報への配慮から、法人番号がない採択者（個人事業主など）の名前と、" +
   "個人で登録している認定支援機関の氏名を伏せている（件数の集計には含む）。";
 
+const AWARDS_ATTRIBUTION =
+  "落札実績の出典: 調達ポータル（https://www.p-portal.go.jp/）の落札実績オープンデータ（デジタル庁）を加工して作成。" +
+  "採択DBに載っている法人の落札だけを法人番号で抜き出している。国が作成したものではない。";
+
+/** 1社あたりに返す落札の件数（新しい順）。件数と合計額はすべての落札で数える */
+const AWARDS_PER_COMPANY = 10;
+
 const ICON_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" rx="96" fill="#1f5f8b"/><rect x="112" y="118" width="288" height="44" rx="10" fill="#fff"/><rect x="226" y="180" width="60" height="44" rx="8" fill="#fff"/><rect x="226" y="234" width="60" height="44" rx="8" fill="#fff" opacity=".75"/><rect x="226" y="288" width="60" height="44" rx="8" fill="#fff" opacity=".5"/><rect x="88" y="350" width="336" height="44" rx="10" fill="#fff"/></svg>';
 
 const READ_ONLY = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
@@ -136,6 +143,7 @@ function buildServer(env: Env): McpServer {
       title: "会社の補助金採択歴",
       description:
         "日本の法人が、中小企業庁の補助金（ものづくり補助金・小規模事業者持続化補助金・事業再構築補助金・新事業進出補助金）にいつ・どんな事業計画で・どの支援機関の支援で採択されたかを返す。" +
+        "国（府省など）の調達を落札した実績（調達ポータル、2014年度〜）も、法人番号が一致する会社には一緒に返す。" +
         "取引先や営業先の下調べ、申請前の過去の受給歴の確認に使う。法人番号（13桁）か会社名で調べる。",
       inputSchema: z.object({
         corporate_number: z.string().regex(/^\d{13}$/).optional().describe("法人番号（13桁）"),
@@ -151,7 +159,10 @@ function buildServer(env: Env): McpServer {
         `SELECT corporate_number, name, prefecture, city, subsidy, track, round, announced_on, district, industry, plan_title, support_org, source_url
          FROM adoptions WHERE is_corporation = 1 AND ${where} ORDER BY corporate_number, name, announced_on LIMIT 50`,
       ).bind(arg).all();
-      const companies = new Map<string, { corporate_number: string; name: string; prefecture: string; city?: string; adoptions: unknown[] }>();
+      const companies = new Map<string, {
+        corporate_number: string; name: string; prefecture: string; city?: string; adoptions: unknown[];
+        procurement_awards?: { count: number; total_amount: number; first_on: string; last_on: string; recent: unknown[] };
+      }>();
       for (const r of results as Record<string, string>[]) {
         // 元の一覧で法人番号が空・誤記の法人は、名前で1社とみなす
         const key = r.corporate_number ?? `name:${r.name}`;
@@ -164,10 +175,33 @@ function buildServer(env: Env): McpServer {
         });
         companies.set(key, c);
       }
+      const numbers = [...companies.values()].map((c) => c.corporate_number).filter(Boolean);
+      if (numbers.length) {
+        const ph = numbers.map((_, i) => `?${i + 1}`).join(",");
+        const { results: awards } = await env.DB.prepare(
+          `SELECT corporate_number, procurement_no, title, awarded_on, amount FROM awards
+           WHERE corporate_number IN (${ph}) ORDER BY corporate_number, awarded_on DESC`,
+        ).bind(...numbers).all<{ corporate_number: string; procurement_no: string; title: string; awarded_on: string; amount: number | null }>();
+        for (const c of companies.values()) {
+          const mine = awards.filter((a) => a.corporate_number === c.corporate_number);
+          if (!mine.length) continue;
+          c.procurement_awards = {
+            count: mine.length,
+            total_amount: mine.reduce((sum, a) => sum + (a.amount ?? 0), 0),
+            first_on: mine[mine.length - 1].awarded_on,
+            last_on: mine[0].awarded_on,
+            recent: mine.slice(0, AWARDS_PER_COMPANY).map(({ corporate_number: _, ...a }) => a),
+          };
+        }
+      }
       return json({
         matched_companies: companies.size,
         ...(results.length >= 50 && { truncated: "採択が50件を超えたので、最初の50件だけを返した。会社名をもっと詳しく書くか、法人番号で調べる" }),
-        note: "corporate_number が null の会社は、元の一覧で法人番号が空か誤記（検査用数字が合わない）だったもの。同じ会社が別の行に正しい番号で載っていることがある",
+        note: "corporate_number が null の会社は、元の一覧で法人番号が空か誤記（検査用数字が合わない）だったもの。同じ会社が別の行に正しい番号で載っていることがある。" +
+          "procurement_awards は国の調達の落札実績（政府電子調達を通った案件だけで、自治体の入札は含まない）。recent は新しい順に最大" + AWARDS_PER_COMPANY + "件。" +
+          "amount は落札価格（円）で、単価契約では1単位あたりの価格（数十〜数百円）が入るので、total_amount は契約総額の目安にとどまる。" +
+          "procurement_awards がない会社は、国の落札実績が見つからなかったもの",
+        awards_attribution: AWARDS_ATTRIBUTION,
         companies: [...companies.values()],
       });
     },
@@ -278,7 +312,7 @@ function buildServer(env: Env): McpServer {
     "list_sources",
     {
       title: "収録データの範囲",
-      description: "このデータベースに収録している補助金と、回ごとの採択発表日・件数を返す。データの範囲や鮮度を確かめるのに使う。" +
+      description: "このデータベースに収録している補助金と、回ごとの採択発表日・件数、一緒に返す国の落札実績の範囲を返す。データの範囲や鮮度を確かめるのに使う。" +
         "元の採択者一覧のURLが要るときは subsidy を指定する。",
       inputSchema: z.object({ subsidy }),
       annotations: { ...READ_ONLY, title: "収録データの範囲" },
@@ -299,7 +333,16 @@ function buildServer(env: Env): McpServer {
         });
         subsidies.set(g.subsidy, g);
       }
+      const awards = await env.DB.prepare(
+        "SELECT COUNT(*) AS records, COUNT(DISTINCT corporate_number) AS companies, MIN(awarded_on) AS first_on, MAX(awarded_on) AS last_on FROM awards",
+      ).first();
       return json({
+        procurement_awards: {
+          ...awards,
+          note: "調達ポータルの落札実績オープンデータのうち、採択DBに載っている法人の落札だけ。lookup_company で会社ごとに返す",
+          source_url: "https://www.p-portal.go.jp/pps-web-biz/UAB02/OAB0201",
+          attribution: AWARDS_ATTRIBUTION,
+        },
         note: "持続化補助金の採択発表日は、第8・17・18・19回が中小企業庁の発表日。それ以外の回は採択者一覧PDFの作成日から推定した日付で、実際の発表日より1〜2日早いことがある。" +
           "持続化補助金の件数は、第2回が公表値より8件、第17回が1件少ない（公開中の一覧PDFに載っている件数）。" +
           "事業再構築補助金は、公式サイトに残っている第8〜13回だけを収録。一覧は2026年11月13日時点で作り直されたもので、発表時の採択者数より2割ほど少ない（辞退などで外れたとみられる）。" +

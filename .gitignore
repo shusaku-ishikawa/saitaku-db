@@ -8,3 +8,6 @@ __pycache__/
 mcp/node_modules/
 mcp/.wrangler/
 mcp/.dev.vars
+
+# 落札実績の zip（調達ポータルから取得する）
+raw/**/*.zip
